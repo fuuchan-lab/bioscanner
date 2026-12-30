@@ -15,7 +15,8 @@
 <meta name="apple-mobile-web-app-title" content="生体スキャナー"><title>生体スキャナー BioScanner</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<!-- 書体の取得を待って最初の描画が止まらないよう、読み込み後に適用する -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" media="print" onload="this.media='all'">
 
 <style>
 /* ── 計器として単一テーマに固定。カメラのビューファインダ上に重ねる表示なので
@@ -145,6 +146,14 @@ body{
 }
 /* 前面カメラは鏡像で見せる。重畳は解析側で反転済みなので映像だけ反転する */
 .scope.mirror #video{transform:scaleX(-1)}
+/* 熱マップ。48×36 の小さな絵のまま置き、映像の矩形への拡大と重ね合わせは
+   ブラウザの合成処理(GPU)に任せる。位置と大きさは layout() が決める。 */
+#heat{
+  position:absolute;
+  opacity:.82;
+  pointer-events:none;
+}
+#heat[hidden]{display:none}
 #overlay{
   position:absolute; inset:0;
   width:100%; height:100%;
@@ -156,6 +165,7 @@ body{
   position:absolute; left:0; right:0; height:2px;
   background:linear-gradient(90deg,transparent,var(--cyan),transparent);
   opacity:.75;
+  top:0;
   animation:sweep 2.4s cubic-bezier(.45,0,.55,1) infinite;
   pointer-events:none;
 }
@@ -302,10 +312,11 @@ body{
 }
 .fill{
   height:100%;
-  width:0%;
+  /* 幅ではなく拡縮で伸ばす。幅を変えると毎回レイアウトの計算が走る。 */
+  transform:scaleX(0);
+  transform-origin:left;
   background:var(--amber);
-  border-radius:0 3px 3px 0;
-  transition:width .18s linear;
+  transition:transform .18s linear;
 }
 .meter[data-est="1"] .m-lab{color:var(--ink-3)}
 .meter[data-est="1"] .fill{background:var(--amber-2)}
@@ -539,7 +550,7 @@ body{
   border-top:1px solid var(--line);
   flex-wrap:wrap;
 }
-.log-note{font-size:11px;color:var(--ink-3);line-height:1.6;flex:1 1 220px}
+.log-note{font-size:11px;color:var(--ink-3);line-height:1.6;flex:1 1 100%;margin:0}
 .grid{
   display:grid;
   grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
@@ -613,8 +624,7 @@ body{
     grid-column:2; grid-row:2;
     border-top:none;
     border-left:1px solid var(--line);
-    overflow-y:auto;
-    align-content:start;
+    max-height:none;
   }
   .readout{grid-template-columns:1fr}
 }
@@ -638,6 +648,7 @@ body{
 
   <main class="scope" id="scope">
     <video id="video" playsinline muted autoplay></video>
+    <canvas id="heat" width="48" height="36" hidden></canvas>
     <canvas id="overlay"></canvas>
     <div class="sweep" id="sweep" hidden></div>
     <div class="toast" id="toast" role="status" hidden></div>
@@ -714,8 +725,8 @@ body{
         <button type="button" class="s-cfg" id="btnTilt" hidden>傾きセンサーを有効にする</button>
 
         <div class="field">
-          <div class="f-top"><span>カメラの水平画角</span><span class="f-num" id="nFov">68°</span></div>
-          <input type="range" id="rFov" min="45" max="90" step="1" value="68" aria-label="カメラの水平画角">
+          <div class="f-top"><span>カメラの画角(長辺)</span><span class="f-num" id="nFov">68°</span></div>
+          <input type="range" id="rFov" min="45" max="90" step="1" value="68" aria-label="カメラの画角(長辺)">
         </div>
 
         <p class="f-note" id="distNote">カメラ1台では距離が分からないため、物理的な大きさは距離を与えて初めて決まります。角寸法(視野に占める角度)だけは仮定なしの実測値です。</p>
@@ -757,7 +768,7 @@ body{
         <p class="warn">結果は生体の存在を確証するものではありません。人命・安全・医療の判断には使用しないでください。</p>
         <p><strong>一定周期の除外</strong> — 機械の周期はほとんど揺らがないのに対し、呼吸数や心拍数は数秒単位で揺らぎます。同じ場所の周期を十数秒観察し、揺らぎが小さすぎるものは機械的な周期として弱めます。ただし風に揺れる枝のように不規則に揺れるものは生体と区別できず、とても規則正しく呼吸する個体は弱められることがあります。</p>
         <p><strong>暗所</strong> — 映像のノイズの大きさを測り、ノイズで動きを誤検出しないようしきい値を自動で上げます。その分、弱い動きは拾えなくなります。</p>
-        <p>映像はすべて端末内で処理され、外部へは送信されません。<strong>記録</strong>した静止画は、この端末のブラウザ内にだけ保存されます(一覧から削除できます)。</p>
+        <p>映像はすべて端末内で処理され、外部へは送信されません。<strong>記録</strong>した静止画は、この端末のブラウザ内にだけ保存されます(一覧から削除できます)。長く残したいものは、一覧の「まとめて書き出し」で Google ドライブなどに自分で保存してください。</p>
       </div>
     </details>
 
@@ -786,10 +797,11 @@ body{
     </div>
   </div>
   <div class="log-foot">
-    <p class="log-note" id="logNote">記録はこの端末のブラウザ内にだけ保存されます。最大 200 件で、古いものから消えます。</p>
+    <p class="log-note" id="logNote">記録はこの端末のブラウザ内にだけ保存されます。最大 200 件で、古いものから消えます。残したいものは書き出して Google ドライブなどに保存してください。</p>
     <button type="button" class="btn" id="btnBack" hidden>一覧へ戻る</button>
     <button type="button" class="btn danger" id="btnDel" hidden>削除</button>
     <button type="button" class="btn primary" id="btnSave" hidden>保存・共有</button>
+    <button type="button" class="btn" id="btnExport" hidden>まとめて書き出し</button>
     <button type="button" class="btn danger" id="btnClear">すべて削除</button>
   </div>
 </dialog>
@@ -819,11 +831,13 @@ const bgW  = new Float32Array(16);        // 背景中央値を取るための�
 
 const clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
 
-/* Goertzel法: n点の信号から k番ビンの振幅 */
-function goertzel(s, n, k) {
-  const c = 2 * Math.cos(2 * Math.PI * k / n);
+/* Goertzel法: NBUF点の信号から k番ビンの振幅。係数は使うビンの分だけ作り置く */
+const gCoef = new Float64Array(K_HI + 2);
+for (let k = 0; k < gCoef.length; k++) gCoef[k] = 2 * Math.cos(2 * Math.PI * k / NBUF);
+function goertzel(s, k) {
+  const c = gCoef[k];
   let s1 = 0, s2 = 0;
-  for (let i = 0; i < n; i++) { const v = s[i] + c * s1 - s2; s2 = s1; s1 = v; }
+  for (let i = 0; i < NBUF; i++) { const v = s[i] + c * s1 - s2; s2 = s1; s1 = v; }
   const m = s1 * s1 + s2 * s2 - c * s1 * s2;
   return m > 0 ? Math.sqrt(m) : 0;
 }
@@ -847,10 +861,10 @@ function rhythmOf(sig, out) {
 
   let bB = 0, kB = K_LO, bP = 0, kP = K_PULSE_LO;
   /* 両端の外側1ビンはピーク位置の補間にだけ使う */
-  mags[K_LO - 1] = goertzel(sig, NBUF, K_LO - 1);
-  mags[K_HI + 1] = goertzel(sig, NBUF, K_HI + 1);
+  mags[K_LO - 1] = goertzel(sig, K_LO - 1);
+  mags[K_HI + 1] = goertzel(sig, K_HI + 1);
   for (let k = K_LO; k <= K_HI; k++) {
-    const m = goertzel(sig, NBUF, k);
+    const m = goertzel(sig, k);
     mags[k] = m;
     if (k <= K_BREATH_HI) { if (m > bB) { bB = m; kB = k; } }
     else if (k >= K_PULSE_LO) { if (m > bP) { bP = m; kP = k; } }
@@ -1006,6 +1020,8 @@ const rhythm = new Float32Array(NC);
 const score  = new Float32Array(NC);
 const smooth = new Float32Array(NC);
 const blur   = new Float32Array(NC);     // 平滑化の中間(横方向のみかけた状態)
+const resY   = new Float32Array(NC);     // 前フレームの位置に揃えた輝度
+const ringY  = new Float32Array(NC);     // 走査開始時点の位置に揃えた輝度
 const sig    = new Float32Array(NBUF);
 /* 外乱の時系列。これらで説明できる成分は生体由来ではない。
    bgLevel … 背景の明るさ。自動露出の揺れがここに出る。候補セル(被写体)を
@@ -1017,14 +1033,12 @@ const sig    = new Float32Array(NBUF);
    手ぶれは再標本化で物理的に打ち消し、取り切れない残りは下の空間的な
    広がりの判定で落とす。 */
 const bgLevel = new Float32Array(NBUF);
-const BASIS  = [new Float32Array(NBUF)];
-let nBasis = 0;
 
-/* 候補セルごとの解析結果。空間的な広がりの判定に使う。 */
-const candI = new Int32Array(CAND);
+/* 候補セル(candList の順)ごとの解析結果。空間的な広がりの判定に使う。 */
 const candK = new Int32Array(CAND);
+const candF = new Float32Array(CAND);    // 補間したピーク位置(小数ビン)
 const candR = new Float32Array(CAND);
-const pk = { k: 0, prom: 0, sd: 0, r: 0 };   // rhythmOf の結果
+const pk = { k: 0, f: 0, prom: 0, sd: 0, r: 0 };   // rhythmOf の結果
 const bins     = new Int32Array(256);   // 候補の閾値を求めるヒストグラム
 const candList = new Int32Array(NC);    // 候補セル
 const bgList   = new Int32Array(NC);    // それ以外(背景の明るさを作るのに使う)
@@ -1045,26 +1059,27 @@ let shiftEma = 0;                        // 全体並進の大きさ(セル/フ�
 let noiseSd = 0;                         // 映像のノイズの標準偏差(輝度)
 let lumaEma = 128;                       // 画面の平均輝度
 let accX = 0, accY = 0;                  // 累積変位。手ぶれ補償の基準位置
-let running = false, rafId = 0, lastTick = 0;
+let running = false, rafId = 0;
+let lastTick = 0, nextTick = 0;          // 前回の解析時刻と、次に解析する予定時刻(ms)
+let tickMs = 1000 / FS;                  // 実際の解析間隔。周期を毎分の回数に直すのに使う
 let facing = "environment", track = null, torchOn = false;
 try { if (localStorage.getItem("bioscanner.facing") === "user") facing = "user"; } catch {}
 let frontCam = false;                    // 実際に開いたのが前面カメラか(鏡像表示する)
 let startSeq = 0;                        // カメラ起動の世代。連打で古い起動を捨てる
 let showHeat = true;
-let heatDirty = true;                    // 熱マップを作り直す必要があるか
-let overlayDirty = true;                 // 重畳を描き直す必要があるか
+let overlayDirty = true;                 // 次の描画で枠を必ず描き直すか
 let sens = 1;
 const THR = [0.52, 0.40, 0.30];          // 低 / 中 / 高 感度のしきい値
 
 let verdictEma = 0, peak = 0;
 
 /* 大きさ推定の設定と結果 */
-let fovH = 68;                           // カメラの水平画角(度)
+let fovH = 68;                           // カメラの長辺方向の画角(度)
 let distMode = "manual";                 // "manual" | "tilt"
 let distManual = 5;                      // m
 let camHeight = 1.4;                     // m
-let tiltOn = false, tiltPhi = 0, tiltRoll = 0, tiltPortrait = true;
-let szOk = false, szW = 0, szH = 0, szD = 0, szAW = 0, szAH = 0, szCell = 0;
+let tiltOn = false, tiltPhi = 0;
+let szOk = false, szW = 0, szH = 0, szD = 0, szAW = 0, szAH = 0, szCellW = 0, szCellH = 0;
 let mMotion = 0, mRhythm = 0, mWarm = 0, topBpm = 0, topBand = "";
 let mechNote = 0;                        // 機械的な周期として弱めた律動の強さ(表示用)
 let blobs = [];
@@ -1075,7 +1090,21 @@ const traceBuf = new Float32Array(TRACE_N).fill(-1);
 let traceHead = 0;
 
 /* ══ DOM ══ */
-const $ = (id) => document.getElementById(id);
+const els = {};
+const $ = (id) => els[id] || (els[id] = document.getElementById(id));
+/* 毎秒15回呼ばれる表示の更新では、変わったときだけ書き込む */
+const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+/* 切替ボタンの列: 選んだものだけを押された状態にする / 選択を受け取る */
+function pressSeg(id, v) {
+  for (const el of $(id).querySelectorAll("button")) el.setAttribute("aria-pressed", String(el.dataset.v === v));
+}
+function onSeg(id, fn) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-v]");
+    if (b) fn(b.dataset.v);
+  });
+}
+
 const video = $("video"), overlay = $("overlay"), scope = $("scope");
 const veil = $("veil"), veilTitle = $("veilTitle"), veilText = $("veilText");
 const stateEl = $("state"), stateText = $("stateText"), sweep = $("sweep");
@@ -1083,16 +1112,154 @@ const verdictEl = $("verdict"), vNum = $("vNum"), vWord = $("vWord"), vSub = $("
 const octx = overlay.getContext("2d");
 const spark = $("spark"), sctx = spark.getContext("2d");
 
-/* 解析用の小さなオフスクリーン */
-const acan = document.createElement("canvas");
-acan.width = AW; acan.height = AH;
-const actx = acan.getContext("2d", { willReadFrequently: true });
-
-/* ヒートマップ用(AW×AH を拡大して描く) */
-const hcan = document.createElement("canvas");
-hcan.width = AW; hcan.height = AH;
+/* 熱マップ。表示の拡大は CSS、記録の静止画では drawImage で行う */
+const hcan = $("heat");
 const hctx = hcan.getContext("2d");
 const himg = hctx.createImageData(AW, AH);
+const VEIL_TITLE = veilTitle.textContent, VEIL_HTML = veilText.innerHTML;
+
+/* ══ 映像の取り込み ══════════════════════════════════
+   映像を解析格子(48×36)の RGBA に縮める。縮小はセルに入る画素の平均で行う。
+   2D 版は映像の全画素を主スレッドの CPU で変換して縮めるため、解析全体の
+   なかで最も重い。GPU 版はそれを GPU に任せ、縮めた 48×36 だけを受け取る。
+
+   grab(flip, fresh) は RGBA のバイト列か null(今回は新しいコマがない)を返す。
+   GPU 版は「描画を頼む → 次の解析で受け取る」と1回ずらして読み出す。その場で
+   読むと GPU の完了を待って主スレッドが止まるため。遅れは約 67ms で、秒単位の
+   解析には影響しない。
+
+   GPU 版が必ず速いとは限らない(映像の受け渡しに CPU を通す端末がある)ので、
+   最初の起動時に両方の所要時間を計り、速いほうを使う。 */
+const GRAB_FS = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform ivec2 taps;      // 1セルあたりの標本数。1標本は線形補間で2×2画素を平均する
+uniform bool flip;
+out vec4 o;
+void main() {
+  vec2 c = floor(gl_FragCoord.xy), g = vec2(${AW}.0, ${AH}.0);
+  if (flip) c.x = g.x - 1.0 - c.x;
+  vec3 s = vec3(0.0);
+  for (int y = 0; y < taps.y; y++)
+    for (int x = 0; x < taps.x; x++)
+      s += texture(tex, (c + (vec2(x, y) + 0.5) / vec2(taps)) / g).rgb;
+  o = vec4(s / float(taps.x * taps.y), 1.0);
+}`;
+const GRAB_VS = `#version 300 es
+void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+
+function makeGpuGrabber() {
+  const cv = document.createElement("canvas");
+  cv.width = AW; cv.height = AH;
+  /* ソフトウェアで模倣された WebGL は 2D より遅いので使わない */
+  const gl = cv.getContext("webgl2", { alpha: false, antialias: false, depth: false, failIfMajorPerformanceCaveat: true });
+  if (!gl) return null;
+  const prog = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, GRAB_VS], [gl.FRAGMENT_SHADER, GRAB_FS]]) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh);
+  }
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+  gl.useProgram(prog);
+  const uTaps = gl.getUniformLocation(prog, "taps"), uFlip = gl.getUniformLocation(prog, "flip");
+
+  /* 映像を入れるテクスチャ(0番のまま使い続ける) */
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+
+  /* 描き先は画面用のバッファではなく専用のものにし、読み出しまで中身を保つ */
+  gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, AW, AH);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, gl.getParameter(gl.RENDERBUFFER_BINDING));
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.PIXEL_PACK_BUFFER, NC * 4, gl.STREAM_READ);
+  gl.viewport(0, 0, AW, AH);
+
+  const out = new Uint8Array(NC * 4);
+  let pending = false;
+  return {
+    kind: "webgl2",
+    drop() { pending = false; },
+    grab(flip, fresh) {
+      if (gl.isContextLost()) throw new Error("context lost");
+      const got = pending;
+      if (got) gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out);
+      pending = fresh;
+      if (fresh) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        gl.uniform2i(uTaps, Math.ceil(video.videoWidth / AW / 2), Math.ceil(video.videoHeight / AH / 2));
+        gl.uniform1i(uFlip, flip ? 1 : 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.readPixels(0, 0, AW, AH, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+        gl.flush();
+      }
+      return got ? out : null;
+    }
+  };
+}
+
+function make2dGrabber() {
+  const cv = document.createElement("canvas");
+  cv.width = AW; cv.height = AH;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingQuality = "medium";  /* 画素を間引かずに縮める */
+  return {
+    kind: "2d",
+    drop() {},
+    grab(flip, fresh) {
+      if (!fresh) return null;
+      ctx.setTransform(flip ? -1 : 1, 0, 0, 1, flip ? AW : 0, 0);
+      ctx.drawImage(video, 0, 0, AW, AH);
+      return ctx.getImageData(0, 0, AW, AH).data;
+    }
+  };
+}
+
+let grabber = null;                      // 使っている取り込み方
+let trial = null;                        // 比べている最中の GPU 版 { g, n, gpu, cpu }
+const TRIAL_SKIP = 5, TRIAL_N = 20;      // 最初の数回は準備の時間が混じるので数えない
+
+function grabFrame(fresh) {
+  if (!grabber) {
+    grabber = make2dGrabber();
+    try { const g = makeGpuGrabber(); if (g) trial = { g, n: 0, gpu: 0, cpu: 0 }; } catch {}
+  }
+  if (trial && fresh) {
+    const t0 = performance.now();
+    try { trial.g.grab(frontCam, true); } catch { trial = null; }
+    const t1 = performance.now();
+    const data = grabber.grab(frontCam, true);
+    if (trial && ++trial.n > TRIAL_SKIP) {
+      trial.gpu += t1 - t0; trial.cpu += performance.now() - t1;
+      if (trial.n === TRIAL_N) {
+        /* 色の変換がわずかに違うので、切り替えたら時系列を取り直す */
+        if (trial.gpu < trial.cpu) { grabber = trial.g; grabber.drop(); dropSeries(); havePrev = false; }
+        trial = null;
+      }
+    }
+    return data;
+  }
+  try { return grabber.grab(frontCam, fresh); }
+  catch {                                /* GPU が失われたら 2D 版で続ける */
+    if (grabber.kind !== "2d") { grabber = make2dGrabber(); dropSeries(); havePrev = false; }
+    return null;
+  }
+}
+
+/* カメラが新しいコマを出したか。暗い場所ではカメラが毎秒15コマを下回ることが
+   あり、同じコマを2度数えると残差 0 が混じってノイズを小さく見積もる。
+   対応していないブラウザや、通知が途絶えたときは毎回新しいコマとみなす。 */
+const HAS_VFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+let frameNew = false, vfcId = 0, lastFresh = 0;
+function onVideoFrame() { frameNew = true; vfcId = video.requestVideoFrameCallback(onVideoFrame); }
+function isFresh(ts) {
+  if (HAS_VFC && !frameNew && ts - lastFresh < 1000) return false;
+  frameNew = false; lastFresh = ts;
+  return true;
+}
 
 /* ══ カメラ ══════════════════════════════════════ */
 async function start() {
@@ -1105,20 +1272,23 @@ async function start() {
   const my = ++startSeq;
   /* 切り替えのときは、先に今のカメラを閉じる。多くの Android 端末は
      2台のカメラを同時に開けず、開いたまま次を要求すると失敗する。 */
-  stop(false);
+  closeCamera();
   try {
     const stream = await openCamera();
     if (my !== startSeq) { stream.getTracks().forEach((t) => t.stop()); return; }   /* 連打で追い越された */
     video.srcObject = stream;
     await video.play().catch(() => {});
+    if (my !== startSeq) return;         /* 再生を待つ間に停止・切替された */
     track = stream.getVideoTracks()[0] || null;
+    /* 他のアプリや端末がカメラを取り上げたとき(自分で閉じたときは呼ばれない) */
+    if (track) track.onended = () => fail("カメラが停止しました", "他のアプリがカメラを使い始めたか、端末がカメラを止めました。もう一度起動してください。");
     applyFacing();
     setupTorch();
     requestWakeLock();
     veil.hidden = true;
     running = true;
     reset();
-    lastTick = 0;
+    if (HAS_VFC) vfcId = video.requestVideoFrameCallback(onVideoFrame);
     rafId = requestAnimationFrame(loop);
   } catch (e) {
     if (my !== startSeq) return;
@@ -1137,7 +1307,7 @@ async function start() {
 /* 指定した向きのカメラを開く。まず向きを必須条件として要求し、その向きの
    カメラが無い端末(パソコンなど)では希望条件に緩めて開けるカメラを使う。 */
 async function openCamera() {
-  const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  const size = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
   try {
     return await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: facing }, ...size }, audio: false });
   } catch (e) {
@@ -1157,32 +1327,23 @@ function applyFacing() {
   frontCam = f ? f === "user" : facing === "user";
   scope.classList.toggle("mirror", frontCam);
   if (f === "user" || f === "environment") setFacingUI(f);
-  heatDirty = true; overlayDirty = true;
 }
 
 function setFacingUI(f) {
   facing = f;
   try { localStorage.setItem("bioscanner.facing", f); } catch {}
-  for (const el of $("segCam").querySelectorAll("button"))
-    el.setAttribute("aria-pressed", String(el.dataset.v === f));
+  pressSeg("segCam", f);
   const t = f === "user" ? "前面カメラ使用中(背面へ切替)" : "背面カメラ使用中(前面へ切替)";
   $("btnFlip").title = t;
   $("btnFlip").setAttribute("aria-label", t);
 }
 
-function fail(title, text) {
-  veil.hidden = false;
-  veilTitle.textContent = title;
-  veilText.innerHTML = "";
-  veilText.className = "err";
-  veilText.textContent = text;
-  setState("off", "エラー");
-}
-
-function stop(showVeil = true) {
+/* カメラを閉じる。画面の表示は変えない(切り替えの途中でも使うため) */
+function closeCamera() {
   flushAuto();
   running = false;
-  if (rafId) cancelAnimationFrame(rafId), rafId = 0;
+  cancelAnimationFrame(rafId);
+  if (HAS_VFC) video.cancelVideoFrameCallback(vfcId);
   const s = video.srcObject;
   if (s) s.getTracks().forEach((t) => t.stop());
   video.srcObject = null;
@@ -1191,32 +1352,58 @@ function stop(showVeil = true) {
   $("btnTorch").setAttribute("aria-pressed", "false");
   releaseWakeLock();
   sweep.hidden = true;
-  if (showVeil) {
-    veil.hidden = false;
-    veilTitle.textContent = "かざした範囲の生体反応を探す";
-    veilText.className = "";
-    veilText.innerHTML = "カメラの映像から、動き・その動きの律動性・色調を解析します。<strong>約3秒静止</strong>で暫定判定、<strong>約9秒</strong>で呼吸・脈拍の律動解析が有効になります。";
-    setState("off", "待機");
-    blobs = [];
-    octx.clearRect(0, 0, overlay.width, overlay.height);
-    verdictEl.dataset.lv = "0";
-    vNum.textContent = "--"; vWord.textContent = "カメラ停止中"; vSub.textContent = "—";
-    setMeters(0, 0, 0);
-  }
+}
+
+/* カメラを閉じ、覆いを出して表示を起動前に戻す */
+function idle(state) {
+  startSeq++;                            /* 起動の途中なら、その起動を捨てる */
+  closeCamera();
+  reset();
+  veil.hidden = false;
+  setState("off", state);
+  hcan.hidden = true;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  verdictEl.dataset.lv = "0";
+  vNum.textContent = "--"; vWord.textContent = "カメラ停止中"; vSub.textContent = "—";
+  setMeters(0, 0, 0);
+  updateSize(false);
+  drawSpark();
+}
+
+function fail(title, text) {
+  idle("エラー");
+  veilTitle.textContent = title;
+  veilText.className = "err";
+  veilText.textContent = text;
+}
+
+function stop() {
+  idle("待機");
+  veilTitle.textContent = VEIL_TITLE;
+  veilText.className = "";
+  veilText.innerHTML = VEIL_HTML;
 }
 
 function reset() {
-  ring.fill(0); prevY.fill(0); motion.fill(0);
-  warm.fill(0); rhythm.fill(0); score.fill(0); smooth.fill(0);
-  curY.fill(0); gradX.fill(0); gradY.fill(0);
-  head = 0; filled = 0; tick = 0; gmEma = 0; moving = false;
-  havePrev = false; shiftEma = 0; accX = 0; accY = 0;
-  noiseSd = 0; lumaEma = 128;
-  fst.n.fill(0); fst.t.fill(-1e9); specRun = 0;
-  bgLevel.fill(0); candMask.fill(0); nBasis = 0;
+  ring.fill(0); motion.fill(0);
+  warm.fill(0); rhythm.fill(0); smooth.fill(0);
+  head = 0; tick = 0; gmEma = 0; moving = false;
+  shiftEma = 0; noiseSd = 0; lumaEma = 128;
+  fst.t.fill(-1e9); specRun = 0;
   verdictEma = 0; blobs = []; topBpm = 0; topBand = ""; peak = 0; mechNote = 0;
   mMotion = mRhythm = mWarm = 0;
   traceBuf.fill(-1); traceHead = 0;
+  lastTick = nextTick = lastFresh = 0; tickMs = 1000 / FS;
+  frameNew = false; overlayDirty = true;
+  if (grabber) grabber.drop();
+  dropSeries(); havePrev = false;
+}
+
+/* 貯めた時系列を捨てて取り直す(カメラが動いた・途中で止まったとき) */
+function dropSeries() {
+  filled = 0; accX = 0; accY = 0;
+  fst.n.fill(0);                         /* 場面が変わるので周期の観察もやり直す */
+  candMask.fill(0);                      /* 前の場面の被写体の位置を引きずらない */
 }
 
 function setupTorch() {
@@ -1238,7 +1425,7 @@ function releaseWakeLock() {
 
 function setState(s, text) {
   stateEl.dataset.s = s;
-  stateText.textContent = text;
+  setText(stateText, text);
 }
 
 /* ══ 主ループ ════════════════════════════════════ */
@@ -1247,35 +1434,62 @@ function loop(ts) {
   rafId = requestAnimationFrame(loop);
   if (video.readyState < 2 || !video.videoWidth) return;
 
-  /* 解析は FS Hz。重畳の内容も解析のたびにしか変わらないので、
-     描画のたび(60Hz)に描き直さず、変わった時だけ描く。 */
-  if (ts - lastTick < 1000 / FS - 1) {
+  /* 解析は FS Hz。前回からの経過時間ではなく予定時刻で回し、1回遅れても
+     次で取り戻して平均を FS に保つ(間隔がずれると周期の値もずれる)。 */
+  if (ts < nextTick - 2) {
     if (overlayDirty) render();
     return;
   }
+  const P = 1000 / FS, dt = ts - lastTick;
+  nextTick = ts - nextTick > P ? ts + P : nextTick + P;
+  if (lastTick) {
+    /* 別のアプリへ移るなどして途切れたら、前後の時系列をつなげない */
+    if (dt > 500) { dropSeries(); havePrev = false; if (grabber) grabber.drop(); }
+    else tickMs += (dt - tickMs) * 0.02;
+  }
   lastTick = ts;
 
-  analyze();
+  if (!analyze(grabFrame(isFresh(ts)))) return;
   if (tick % SPEC_EVERY === 0) spectral();
   fuse();
   if (tick % 5 === 0) pushTrace();
   tick++;
-  heatDirty = true;
-  overlayDirty = true;
+  updateHeat();
   render();
   updateDeck();
   autoStep(ts);
 }
 
-/* 1フレーム: 輝度・動き・色の暖かさ */
-function analyze() {
-  if (frontCam) {
-    actx.setTransform(-1, 0, 0, 1, AW, 0);
-    actx.drawImage(video, 0, 0, AW, AH);
-    actx.setTransform(1, 0, 0, 1, 0, 0);
-  } else actx.drawImage(video, 0, 0, AW, AH);
-  let data;
-  try { data = actx.getImageData(0, 0, AW, AH).data; } catch { return; }
+/* src を (sx, sy) セルずらした位置から双線形補間で読んで dst に入れる。
+   端は内側にクランプする。ずれは全セル共通なので、補間の位置と重みは
+   列と行ごとに1度だけ求める。 */
+const wX = new Int32Array(AW), wT = new Float64Array(AW);
+function warp(dst, src, sx, sy) {
+  for (let x = 0; x < AW; x++) {
+    const f = Math.min(Math.max(x + sx, 0), AW - 1.001);
+    wX[x] = f | 0; wT[x] = f - wX[x];
+  }
+  for (let y = 0, i = 0; y < AH; y++) {
+    const f = Math.min(Math.max(y + sy, 0), AH - 1.001);
+    const o = (f | 0) * AW, ty = f - (f | 0);
+    for (let x = 0; x < AW; x++, i++) {
+      const q = o + wX[x], tx = wT[x];
+      const a = src[q] + (src[q + 1] - src[q]) * tx;
+      const b = src[q + AW] + (src[q + AW + 1] - src[q + AW]) * tx;
+      dst[i] = a + (b - a) * ty;
+    }
+  }
+}
+
+/* 1フレーム: 輝度・動き・色の暖かさ。data は grabFrame の結果。
+   新しいコマがないときは直前の値を保ち、時系列の時間だけを進める。
+   まだ1コマも届いていなければ false を返す。 */
+function analyze(data) {
+  if (!data) {
+    if (!havePrev) return false;
+    pushRing();
+    return true;
+  }
 
   let ySum = 0;
   for (let i = 0; i < NC; i++) {
@@ -1353,22 +1567,23 @@ function analyze() {
   if (accX > 3) accX = 3; else if (accX < -3) accX = -3;
   if (accY > 3) accY = 3; else if (accY < -3) accY = -3;
 
+  /* ずれた位置から補間で取り直す。勾配による一次近似だと誤差が変位の
+     二乗で増え、0.3セル/フレーム程度のぶれで検出できなくなる。 */
   let nMove = 0;
-  const thrMove = moveThr(noiseSd);
-  resHist.fill(0);
-  for (let y = 0, i = 0; y < AH; y++) {
-    for (let x = 0; x < AW; x++, i++) {
-      /* ずれた位置から双線形補間で取り直す。勾配による一次近似だと誤差が
-         変位の二乗で増え、0.3セル/フレーム程度のぶれで検出できなくなる。 */
-      const res = havePrev ? Math.abs(sampleAt(curY, x + dx, y + dy) - prevY[i]) : 0;
+  if (havePrev) {
+    const thrMove = moveThr(noiseSd);
+    warp(resY, curY, dx, dy);
+    resHist.fill(0);
+    for (let i = 0; i < NC; i++) {
+      const res = Math.abs(resY[i] - prevY[i]);
       if (res > thrMove) nMove++;
       resHist[res >= 25.5 ? 255 : (res / RES_STEP) | 0]++;
       motion[i] += (res - motion[i]) * 0.18;
-      /* 時系列は走査開始時点の位置に揃えて積む。揃えないとぶれ由来の
-         輝度変動が律動解析に広帯域ノイズとして乗り、呼吸が埋もれる。 */
-      ring[i * NBUF + head] = sampleAt(curY, x + accX, y + accY);
     }
   }
+  /* 時系列は走査開始時点の位置に揃えて積む。揃えないとぶれ由来の
+     輝度変動が律動解析に広帯域ノイズとして乗り、呼吸が埋もれる。 */
+  warp(ringY, curY, accX, accY);
 
   /* ノイズはカメラがほぼ静止しているフレームでだけ測る。並進が大きいと
      補間の誤差が残差に乗ってノイズを大きく見積もるため。 */
@@ -1380,8 +1595,7 @@ function analyze() {
   prevY.set(curY);
   havePrev = true;
 
-  head = (head + 1) % NBUF;
-  if (filled < NBUF) filled++;
+  pushRing();
 
   /* カメラ移動の判定は2系統。
      ・並進量そのもの … 補償が効く範囲(約0.5セル/フレーム)を超えたら移動
@@ -1393,10 +1607,28 @@ function analyze() {
   if (!moving && (shiftEma > 0.55 || gmEma > MOVE_ON)) moving = true;
   else if (moving && shiftEma < 0.28 && gmEma < MOVE_OFF) moving = false;
 
-  /* 映っている場面が変わるので、周期の観察もやり直す */
-  if (moving) { filled = 0; accX = 0; accY = 0; fst.n.fill(0); }
-  else if (shiftEma > 0.22) filled = Math.max(0, filled - 4);   /* 軽いぶれは少し巻き戻すだけ */
+  if (moving) dropSeries();
+  else if (isShaky()) filled = Math.max(0, filled - 4);   /* 軽いぶれは少し巻き戻すだけ */
+  return true;
 }
+
+/* 位置を揃えた輝度を時系列に1つ積む */
+function pushRing() {
+  for (let i = 0, o = head; i < NC; i++, o += NBUF) ring[o] = ringY[i];
+  head = (head + 1) % NBUF;
+  if (filled < NBUF) filled++;
+}
+/* セル i の時系列を古い順に並べて out に取り出す */
+function readRing(i, out) {
+  const o = i * NBUF;
+  out.set(ring.subarray(o + head, o + NBUF));
+  out.set(ring.subarray(o, o + head), NBUF - head);
+}
+
+const isLive  = () => !moving && filled >= READY_MIN;    // 判定を出せる状態か
+const isShaky = () => shiftEma > 0.22;                   // 手ぶれで感度が落ちているか
+/* 暗所: ノイズに合わせてしきい値を上げているので、弱い動きは拾えなくなる */
+const isDark  = () => noiseSd > 1.5 || lumaEma < 30;
 
 /* ══ 大きさの幾何 ════════════════════════════════
    ピンホールモデル。画面の幅いっぱいが水平画角 fov を張るとき、画面幅に
@@ -1434,47 +1666,27 @@ function groundDistance(h, phi, alphaBottom) {
   return r > 0 && r < 80 ? r : 0;
 }
 
-/* 解析格子の任意の位置を双線形補間で読む。端は内側にクランプする。 */
-function sampleAt(arr, fx, fy) {
-  if (fx < 0) fx = 0; else if (fx > AW - 1.001) fx = AW - 1.001;
-  if (fy < 0) fy = 0; else if (fy > AH - 1.001) fy = AH - 1.001;
-  const x0 = fx | 0, y0 = fy | 0;
-  const tx = fx - x0, ty = fy - y0;
-  const o = y0 * AW + x0;
-  const a = arr[o], b = arr[o + 1], c = arr[o + AW], d = arr[o + AW + 1];
-  return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
-}
-
-/* 外乱の時系列を直交正規化した基底に整える。
-   各セルからこの基底方向の成分を引けば、カメラ変位の一次関数で表せる
-   手ぶれ残差と、全体の明るさの揺れ(自動露出)が同時に落ちる。
-   呼吸や脈拍はカメラ変位とも全体の明るさとも無関係なので残る。 */
-function prepBasis(bg, nBg) {
-  /* 背景の明るさ: 候補(= 被写体になりうるセル)を外した側だけを使う。
-     等間隔に間引いて十分な数だけ平均する。 */
+/* 背景の明るさの時系列を、窓をかけて長さ1に正規化し bgLevel に作る。
+   各セルからこの方向の成分を引けば、全体の明るさの揺れ(自動露出)が落ちる。
+   明るさが一定で除くものがなければ false。 */
+function prepBackground(bg, nBg) {
+  /* 候補(= 被写体になりうるセル)を外した側だけを、間引いて平均する */
   const step = Math.max(1, (nBg / 240) | 0);
-  let nbg = 0;
+  let n = 0;
   bgLevel.fill(0);
-  for (let c = 0; c < nBg; c += step) {
-    const base = bg[c] * NBUF;
-    for (let t = 0; t < NBUF; t++) bgLevel[t] += ring[base + (head + t) % NBUF];
-    nbg++;
+  for (let c = 0; c < nBg; c += step, n++) {
+    readRing(bg[c], sig);
+    for (let t = 0; t < NBUF; t++) bgLevel[t] += sig[t];
   }
-  if (nbg) for (let t = 0; t < NBUF; t++) bgLevel[t] /= nbg;
-
-  /* 窓をかけ、単位ベクトルに正規化しておく(除去側は内積を引くだけで済む) */
-  nBasis = 0;
-  const v = BASIS[0];
-  let m = 0;
-  for (let t = 0; t < NBUF; t++) { v[t] = bgLevel[t]; m += v[t]; }
-  m /= NBUF;
-  for (let t = 0; t < NBUF; t++) v[t] = (v[t] - m) * hann[t];
+  if (!n) return false;
   let e = 0;
-  for (let t = 0; t < NBUF; t++) e += v[t] * v[t];
-  if (e < 1e-4) return;                  /* 明るさが一定なら除去するものがない */
+  for (let t = 0; t < NBUF; t++) bgLevel[t] /= n;
+  detrendWindow(bgLevel);
+  for (let t = 0; t < NBUF; t++) e += bgLevel[t] * bgLevel[t];
+  if (e < 1e-4) return false;
   const inv = 1 / Math.sqrt(e);
-  for (let t = 0; t < NBUF; t++) v[t] *= inv;
-  nBasis = 1;
+  for (let t = 0; t < NBUF; t++) bgLevel[t] *= inv;
+  return true;
 }
 
 /* 候補セルの時系列を周波数解析し、呼吸帯/脈拍帯のピークの際立ちを律動スコアに */
@@ -1508,21 +1720,19 @@ function spectral() {
   candMask.fill(0);
   for (let c = 0; c < nCand; c++) candMask[candList[c]] = 1;
 
-  prepBasis(bgList, nBg);
+  const hasBg = prepBackground(bgList, nBg);
 
   let bestR = 0;
   for (let c = 0; c < nCand; c++) {
     const i = candList[c];
-    const base = i * NBUF;
-    for (let t = 0; t < NBUF; t++) sig[t] = ring[base + (head + t) % NBUF];
+    readRing(i, sig);
     detrendWindow(sig);
 
-    /* 外乱で説明できる成分を除去。基底は直交正規化済みなので内積を引くだけ */
-    for (let k = 0; k < nBasis; k++) {
-      const B = BASIS[k];
+    /* 背景の明るさで説明できる成分を除く(長さ1なので内積を引くだけ) */
+    if (hasBg) {
       let dot = 0;
-      for (let t = 0; t < NBUF; t++) dot += sig[t] * B[t];
-      for (let t = 0; t < NBUF; t++) sig[t] -= dot * B[t];
+      for (let t = 0; t < NBUF; t++) dot += sig[t] * bgLevel[t];
+      for (let t = 0; t < NBUF; t++) sig[t] -= dot * bgLevel[t];
     }
 
     rhythmOf(sig, pk);
@@ -1533,7 +1743,7 @@ function spectral() {
     const mech = mechOf(fst, i, specRun);
     if (r * mech > mechNote) mechNote = r * mech;
     r *= 1 - MECH_DAMP * mech;
-    candI[c] = i; candK[c] = pk.k; candR[c] = r;
+    candK[c] = pk.k; candF[c] = pk.f; candR[c] = r;
   }
 
   /* ── 画面全体に散った周期を落とす ──────────────────────
@@ -1545,7 +1755,7 @@ function spectral() {
     let n = 0, sx = 0, sy = 0;
     for (let c = 0; c < nCand; c++) {
       if (candK[c] !== k || candR[c] < 0.25) continue;
-      const i = candI[c], x = i % AW;
+      const i = candList[c], x = i % AW;
       n++; sx += x; sy += (i - x) / AW;
     }
     if (n < 6) continue;
@@ -1553,7 +1763,7 @@ function spectral() {
     let sp = 0;
     for (let c = 0; c < nCand; c++) {
       if (candK[c] !== k || candR[c] < 0.25) continue;
-      const i = candI[c], x = i % AW, y = (i - x) / AW;
+      const i = candList[c], x = i % AW, y = (i - x) / AW;
       sp += Math.hypot(x - cx, y - cy);
     }
     sp /= n;
@@ -1564,11 +1774,11 @@ function spectral() {
   }
 
   for (let c = 0; c < nCand; c++) {
-    const i = candI[c], r = candR[c];
+    const i = candList[c], r = candR[c];
     rhythm[i] = Math.max(rhythm[i], r);
     if (r > bestR) {
       bestR = r;
-      topBpm = Math.round(candK[c] * FS / NBUF * 60);
+      topBpm = Math.round(candF[c] * 60000 / (NBUF * tickMs));
       topBand = candK[c] <= K_BREATH_HI ? "呼吸帯" : "脈拍帯";
     }
   }
@@ -1600,13 +1810,10 @@ function fuse() {
 
   /* 動き・温感は約3秒で暫定判定を出せる。律動はバッファ満了まで 0 のまま
      なので、その間は合成値が構造的に上限 0.60 に抑えられる(= 暫定扱い)。 */
-  const ready = filled >= READY_MIN && !moving;
-  if (!ready) {
+  if (!isLive()) {
     blobs = [];
-    verdictEma += (0 - verdictEma) * 0.25;
-    mMotion += (0 - mMotion) * 0.2;
-    mRhythm += (0 - mRhythm) * 0.2;
-    mWarm += (0 - mWarm) * 0.2;
+    verdictEma *= 0.75;
+    easeMeters(0, 0, 0);
     return;
   }
 
@@ -1635,48 +1842,49 @@ function fuse() {
     if (n >= 4) blobs.push({ id, x0, y0, x1, y1, n, v: (sum / n) * 0.45 + mx * 0.55 });
   }
   blobs.sort((a, b) => b.v - a.v);
-  blobs = blobs.slice(0, 3);
+  if (blobs.length > 3) blobs.length = 3;
 
-  estimateSize(blobs.length ? blobs[0] : null);
+  const b = blobs[0];
+  estimateSize(b);
 
   /* 判定値 = 最有力ブロブの強さ */
-  const target = blobs.length ? clamp01((blobs[0].v - 0.18) / 0.62) : 0;
-  verdictEma += (target - verdictEma) * 0.18;
+  verdictEma += ((b ? levelOf(b.v) : 0) - verdictEma) * 0.18;
 
   /* メーターは最有力ブロブ領域の平均 */
-  if (blobs.length) {
-    const b = blobs[0];
-    let sm = 0, sr = 0, sw = 0, n = 0;
-    for (let y = b.y0; y <= b.y1; y++) {
-      for (let x = b.x0; x <= b.x1; x++) {
-        const i = y * AW + x;
-        if (blobId[i] !== b.id) continue;   /* 外接矩形に混じる別ブロブを除く */
-        sm += motionNorm(motion[i], mFloor);
-        sr += rhythm[i]; sw += warm[i]; n++;
-      }
+  if (!b) { easeMeters(0, 0, 0); return; }
+  let sm = 0, sr = 0, sw = 0;
+  for (let y = b.y0; y <= b.y1; y++) {
+    for (let x = b.x0; x <= b.x1; x++) {
+      const i = y * AW + x;
+      if (blobId[i] !== b.id) continue;   /* 外接矩形に混じる別ブロブを除く */
+      sm += motionNorm(motion[i], mFloor);
+      sr += rhythm[i]; sw += warm[i];
     }
-    if (n) {
-      mMotion += (sm / n - mMotion) * 0.2;
-      mRhythm += (sr / n - mRhythm) * 0.2;
-      mWarm   += (sw / n - mWarm)   * 0.2;
-    }
-  } else {
-    mMotion += (0 - mMotion) * 0.2;
-    mRhythm += (0 - mRhythm) * 0.2;
-    mWarm   += (0 - mWarm)   * 0.2;
   }
+  easeMeters(sm / b.n, sr / b.n, sw / b.n);
+}
+
+/* 合成値(しきい値と同じ尺度)を表示用の 0..1 に写す */
+const levelOf = (v) => clamp01((v - 0.18) / 0.62);
+
+function easeMeters(m, r, w) {
+  mMotion += (m - mMotion) * 0.2;
+  mRhythm += (r - mRhythm) * 0.2;
+  mWarm   += (w - mWarm)   * 0.2;
 }
 
 /* 最有力ブロブの大きさを推定する。
    角寸法は仮定なしの実測。物理サイズは距離を与えて初めて決まる。
-   外接矩形は解析格子(48×36)の刻みなので、幅1セル分を誤差として持たせる。 */
+   外接矩形は解析格子(48×36)の刻みなので、1セル分を誤差として持たせる。 */
 function estimateSize(b) {
   szOk = false;
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!b || !vw || !vh) return;
 
-  const tanH = Math.tan(fovH / 2 * Math.PI / 180);
-  const tanV = tanH * (vh / vw);         /* 焦点距離は共通なので縦横で割合が決まる */
+  /* 画角は映像の長辺が張る角度。縦持ちでは映像も縦長になり、画面の幅は
+     短辺に当たる。焦点距離は縦横で共通なので、残りは画素数の比で決まる。 */
+  const perPx = Math.tan(fovH / 2 * Math.PI / 180) / Math.max(vw, vh);
+  const tanH = perPx * vw, tanV = perPx * vh;
 
   const fx0 = b.x0 / AW, fx1 = (b.x1 + 1) / AW;
   const fy0 = b.y0 / AH, fy1 = (b.y1 + 1) / AH;
@@ -1698,7 +1906,8 @@ function estimateSize(b) {
   szD = d;
   szW = spanLength(fx0, fx1, tanH, d);
   szH = spanLength(fy0, fy1, tanV, d);
-  szCell = spanLength(0, 1 / AW, tanH, d);   /* 1セル分 = 誤差の幅 */
+  szCellW = spanLength(0, 1 / AW, tanH, d);  /* 1セル分 = 誤差の幅 */
+  szCellH = spanLength(0, 1 / AH, tanV, d);
   szOk = true;
 }
 
@@ -1737,23 +1946,31 @@ for (let q = 0; q < 256; q++) {
   RAMP[o + 3] = a[4] + (b[4] - a[4]) * k;
 }
 
+/* 重畳の大きさを表示に合わせる。画面の回転だけでなく、設定や説明を開いて
+   カメラの表示が縮んだときも呼ぶ。呼ばないと枠が映像からずれる。 */
 let dpr = 1;
-function sizeCanvases() {
+let view = { x: 0, y: 0, w: 1, h: 1 };   // 映像が映っている矩形(重畳の画素)
+function fitCanvas(cv) {
+  const w = Math.max(1, Math.round(cv.clientWidth * dpr)), h = Math.max(1, Math.round(cv.clientHeight * dpr));
+  if (cv.width === w && cv.height === h) return false;
+  cv.width = w; cv.height = h;
+  return true;
+}
+function layout() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const r = scope.getBoundingClientRect();
-  overlay.width = Math.max(1, Math.round(r.width * dpr));
-  overlay.height = Math.max(1, Math.round(r.height * dpr));
-  heatDirty = true; overlayDirty = true;
-  const sr = spark.getBoundingClientRect();
-  spark.width = Math.max(1, Math.round(sr.width * dpr));
-  spark.height = Math.max(1, Math.round(sr.height * dpr));
-  drawSpark();
+  fitCanvas(overlay);
+  view = fitRect(overlay.width, overlay.height, video.videoWidth, video.videoHeight);
+  const st = hcan.style;
+  st.left = view.x / dpr + "px"; st.top = view.y / dpr + "px";
+  st.width = view.w / dpr + "px"; st.height = view.h / dpr + "px";
+  overlayDirty = true;
+  if (fitCanvas(spark)) drawSpark();
 }
 
-/* 熱マップの中身は解析のたび(15Hz)にしか変わらない。描画のたびに
-   作り直す必要はないので、変わった時だけ作る。 */
+/* 熱マップの絵を作る(解析のたびに1回) */
 function updateHeat() {
-  if (!heatDirty) return;
+  hcan.hidden = !(showHeat && isLive());
+  if (hcan.hidden) return;
   const px = himg.data;
   for (let i = 0; i < NC; i++) {
     const v = (smooth[i] - 0.14) * 335.5;        /* = /0.76*255 */
@@ -1762,23 +1979,11 @@ function updateHeat() {
     px[o] = RAMP[m]; px[o + 1] = RAMP[m + 1]; px[o + 2] = RAMP[m + 2]; px[o + 3] = RAMP[m + 3];
   }
   hctx.putImageData(himg, 0, 0);
-  heatDirty = false;
 }
 
-/* 熱マップと検出枠を、映像が映っている矩形 R に重ねて描く。
+/* 検出枠を、映像が映っている矩形 R に重ねて描く。
    画面の重畳と記録の静止画で共用する。s は線や文字の倍率。 */
-function drawMarks(ctx, R, s, heat) {
-  if (heat) {
-    updateHeat();
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.globalAlpha = 0.82;
-    ctx.drawImage(hcan, R.x, R.y, R.w, R.h);
-    ctx.restore();
-  }
-
+function drawMarks(ctx, R, s) {
   /* 枠(四隅のかぎ括弧)+ ラベル */
   const cw = R.w / AW, chh = R.h / AH;
   ctx.lineWidth = Math.max(1.5, 2 * s);
@@ -1786,7 +1991,7 @@ function drawMarks(ctx, R, s, heat) {
     const b = blobs[bi];
     const x = R.x + b.x0 * cw, y = R.y + b.y0 * chh;
     const w = (b.x1 - b.x0 + 1) * cw, h = (b.y1 - b.y0 + 1) * chh;
-    const v = clamp01((b.v - 0.18) / 0.62);
+    const v = levelOf(b.v);
     const col = v > 0.66 ? "#FF5B37" : v > 0.38 ? "#FFB341" : "#45D3C0";
     ctx.strokeStyle = col;
     ctx.globalAlpha = bi === 0 ? 1 : 0.5;
@@ -1799,7 +2004,7 @@ function drawMarks(ctx, R, s, heat) {
     ctx.stroke();
 
     if (bi === 0) {
-      const t = Math.round(v * 100) + "%" + (szOk ? "  " + fmtLen(szW) : "");
+      const t = boxLabel(b);
       ctx.font = "600 " + Math.round(13 * s) + "px 'IBM Plex Mono', ui-monospace, monospace";
       const tw = ctx.measureText(t).width;
       const bh = 19 * s, pad = 6 * s;
@@ -1818,15 +2023,21 @@ function drawMarks(ctx, R, s, heat) {
   }
 }
 
+const boxLabel = (b) => Math.round(levelOf(b.v) * 100) + "%" + (szOk ? "  " + fmtLen(szW) : "");
+
+/* 画面の重畳。枠も文字も前回と同じなら描かない(画面全体の描き直しは、
+   内容が線だけでも GPU への転送と合成のやり直しになる)。 */
+let drawnKey = "";
 function render() {
-  const W = overlay.width, H = overlay.height;
-  octx.clearRect(0, 0, W, H);
-  const R = fitRect(W, H, video.videoWidth, video.videoHeight);
+  sweep.hidden = isLive();
+  let key = "";
+  for (const b of blobs) key += b.x0 + "," + b.y0 + "," + b.x1 + "," + b.y1 + "," + boxLabel(b) + ";";
+  if (!overlayDirty && key === drawnKey) return;
+  overlayDirty = false; drawnKey = key;
 
-  const acquiring = filled < READY_MIN || moving;
-  sweep.hidden = !acquiring;
-
-  drawMarks(octx, R, dpr, showHeat && !acquiring);
+  const R = view;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  drawMarks(octx, R, dpr);
 
   /* 中央レティクル */
   const cx = R.x + R.w / 2, cy = R.y + R.h / 2, g = 6 * dpr, a = 13 * dpr;
@@ -1838,7 +2049,6 @@ function render() {
   octx.moveTo(cx, cy - g - a); octx.lineTo(cx, cy - g);
   octx.moveTo(cx, cy + g);     octx.lineTo(cx, cy + g + a);
   octx.stroke();
-  overlayDirty = false;
 }
 
 /* ══ デッキ更新 ══════════════════════════════════ */
@@ -1850,6 +2060,13 @@ const WORDS = [
   [0.82, "明確な生体反応", "4"]
 ];
 
+function wordOf(v) {
+  let w = WORDS[0];
+  for (const row of WORDS) if (v >= row[0]) w = row;
+  return w;
+}
+const periodText = () => topBpm > 0 && mRhythm > 0.25 ? topBand + " " + topBpm + "/分" : "";
+
 function updateDeck() {
   /* move = カメラが動いている / acq = 暫定判定にも足りない /
      part = 動き・温感のみ有効 / full = 律動解析も有効 */
@@ -1857,46 +2074,39 @@ function updateDeck() {
               : filled < READY_MIN ? "acq"
               : filled < NBUF ? "part" : "full";
 
-  const shaky = shiftEma > 0.22;
-  /* 暗所: ノイズに合わせてしきい値を上げているので、弱い動きは拾えなくなる */
-  const dark = noiseSd > 1.5 || lumaEma < 30;
   if (phase === "move")      setState("hold", "移動中 — 静止してください");
   else if (phase === "acq")  setState("hold", "基準取得 " + Math.round(filled / READY_MIN * 100) + "%");
-  else if (shaky)            setState("hold", "手ぶれ補正中 — 感度が下がります");
-  else if (dark)             setState("hold", $("btnTorch").hidden || torchOn ? "暗所 — 感度低下" : "暗所 — ☀ を推奨");
+  else if (isShaky())            setState("hold", "手ぶれ補正中 — 感度が下がります");
+  else if (isDark())             setState("hold", $("btnTorch").hidden || torchOn ? "暗所 — 感度低下" : "暗所 — ☀ を推奨");
   else if (phase === "part") setState("live", "走査中 — 律動解析まで " + ((NBUF - filled) / FS).toFixed(1) + "秒");
   else                       setState("live", "走査中 — 全帯域");
 
-  const v = verdictEma;
-  if (phase === "move" || phase === "acq") {
+  setMeters(mMotion, mRhythm, mWarm);
+  updateSize(isLive());
+  if (!isLive()) {
     verdictEl.dataset.lv = "0";
-    vNum.textContent = "--";
-    vWord.textContent = phase === "move" ? "カメラを静止" : "基準取得中";
-    vSub.textContent = phase === "move"
+    setText(vNum, "--");
+    setText(vWord, phase === "move" ? "カメラを静止" : "基準取得中");
+    setText(vSub, phase === "move"
       ? "映像が安定すると解析を開始します"
-      : "あと " + Math.max(0, (READY_MIN - filled) / FS).toFixed(1) + " 秒";
-    setMeters(mMotion, mRhythm, mWarm);
+      : "あと " + ((READY_MIN - filled) / FS).toFixed(1) + " 秒");
     return;
   }
 
-  const pc = Math.round(v * 100);
-  let w = WORDS[0];
-  for (const row of WORDS) if (v >= row[0]) w = row;
+  const pc = Math.round(verdictEma * 100);
+  const w = wordOf(verdictEma);
   verdictEl.dataset.lv = w[2];
-  vNum.textContent = String(pc);
-  vWord.textContent = phase === "part" ? w[1] + "(暫定)" : w[1];
+  setText(vNum, String(pc));
+  setText(vWord, phase === "part" ? w[1] + "(暫定)" : w[1]);
 
   if (phase === "full" && pc > peak) peak = pc;
   const parts = [];
   if (phase === "part") parts.push("動き・温感のみ");
-  else if (topBpm > 0 && mRhythm > 0.25) parts.push(topBand + " " + topBpm + "/分");
+  else if (periodText()) parts.push(periodText());
   if (phase === "full" && mechNote > 0.4) parts.push("一定周期を除外");
   parts.push("検出 " + blobs.length + " 件");
   if (phase === "full") parts.push("最大 " + peak + "%");
-  vSub.textContent = parts.join(" · ");
-
-  setMeters(mMotion, mRhythm, mWarm);
-  updateSize(phase);
+  setText(vSub, parts.join(" · "));
 }
 
 /* 長さを読みやすい単位で。1m未満は cm。 */
@@ -1904,59 +2114,45 @@ function fmtLen(m) {
   if (!isFinite(m) || m <= 0) return "—";
   return m < 1 ? Math.round(m * 100) + " cm" : m.toFixed(m < 10 ? 2 : 1) + " m";
 }
-/* 誤差を含む範囲。幅1セル分の量子化誤差を両端に振る。 */
+/* 誤差を含む範囲。1セル分の量子化誤差を両端に振る。 */
 function fmtRange(m, err) {
   const lo = Math.max(0, m - err / 2), hi = m + err / 2;
   if (hi < 1) return Math.round(lo * 100) + "–" + Math.round(hi * 100) + " cm";
   return lo.toFixed(2) + "–" + hi.toFixed(2) + " m";
 }
 
-function updateSize(phase) {
-  const sVal = $("sVal"), sSub = $("sSub");
-  const live = phase === "part" || phase === "full";
-
-  if (!live || !blobs.length) {
-    sVal.classList.remove("on");
-    sVal.textContent = "—";
-    sSub.textContent = live ? "検出された対象はありません" : "対象を検出すると表示します";
-    return;
+function updateSize(live) {
+  let val = "—", sub = "対象を検出すると表示します";
+  if (live && !blobs.length) sub = "検出された対象はありません";
+  else if (live) {
+    /* 角寸法は距離が分からなくても出せる実測値 */
+    const ang = szAW.toFixed(1) + "° × " + szAH.toFixed(1) + "°";
+    if (szOk) {
+      val = "幅 " + fmtRange(szW, szCellW);
+      sub = "高さ " + fmtRange(szH, szCellH) + " · " + ang +
+        " · 距離 " + fmtLen(szD) + (distMode === "tilt" ? "(傾き)" : "(手動)");
+    } else {                             /* 距離が決まらないのは傾きから求めるときだけ */
+      val = ang;
+      sub = tiltOn ? "足元が水平より下に入るよう、やや下に向けてください" : "傾きセンサーが未有効です(設定から有効化)";
+    }
   }
-
-  /* 角寸法は距離が分からなくても出せる実測値 */
-  const ang = szAW.toFixed(1) + "° × " + szAH.toFixed(1) + "°";
-
-  if (!szOk) {
-    sVal.classList.remove("on");
-    sVal.textContent = ang;
-    sSub.textContent = distMode === "tilt"
-      ? (tiltOn ? "足元が水平より下に入るよう、やや下に向けてください" : "傾きセンサーが未有効です(設定から有効化)")
-      : "角寸法のみ — 距離を設定すると大きさが出ます";
-    return;
-  }
-
-  sVal.classList.add("on");
-  sVal.textContent = "幅 " + fmtRange(szW, szCell);
-  sSub.textContent =
-    "高さ " + fmtRange(szH, szCell) +
-    " · " + ang +
-    " · 距離 " + fmtLen(szD) + (distMode === "tilt" ? "(傾き)" : "(手動)");
+  $("sVal").classList.toggle("on", live && blobs.length > 0 && szOk);
+  setText($("sVal"), val);
+  setText($("sSub"), sub);
 }
 
 function setMeters(m, r, w) {
-  $("fMotion").style.width = (m * 100).toFixed(1) + "%";
-  $("fRhythm").style.width = (r * 100).toFixed(1) + "%";
-  $("fWarm").style.width   = (w * 100).toFixed(1) + "%";
-  $("nMotion").textContent = Math.round(m * 100);
-  $("nRhythm").textContent = Math.round(r * 100);
-  $("nWarm").textContent   = Math.round(w * 100);
+  for (const [id, v] of [["Motion", m], ["Rhythm", r], ["Warm", w]]) {
+    $("f" + id).style.transform = "scaleX(" + v.toFixed(3) + ")";
+    setText($("n" + id), String(Math.round(v * 100)));
+  }
 }
 
 /* ══ 60秒トレース ════════════════════════════════
    単一系列なので凡例は不要(見出しが系列を示す)。末端を強調し、
    現在のしきい値を破線で添える。 */
 function pushTrace() {
-  const acquiring = filled < READY_MIN || moving;
-  traceBuf[traceHead] = acquiring ? -1 : verdictEma;
+  traceBuf[traceHead] = isLive() ? verdictEma : -1;
   traceHead = (traceHead + 1) % TRACE_N;
   drawSpark();
 }
@@ -1976,7 +2172,7 @@ function drawSpark() {
   sctx.beginPath(); sctx.moveTo(0, H - pad); sctx.lineTo(W, H - pad); sctx.stroke();
 
   /* しきい値(その値を超えると枠が出る水準) */
-  const thrV = clamp01((THR[sens] - 0.18) / 0.62);
+  const thrV = levelOf(THR[sens]);
   sctx.strokeStyle = "#5F6E6A";
   sctx.setLineDash([3 * dpr, 3 * dpr]);
   sctx.beginPath(); sctx.moveTo(0, yAt(thrV)); sctx.lineTo(W, yAt(thrV)); sctx.stroke();
@@ -2059,7 +2255,7 @@ function tx(mode, fn) {
     const t = d.transaction("records", mode);
     const st = t.objectStore("records");
     let out;
-    Promise.resolve(fn(st)).then((v) => { out = v; });
+    Promise.resolve(fn(st)).then((v) => { out = v; }, rej);
     t.oncomplete = () => res(out);
     t.onerror = t.onabort = () => rej(t.error);
   }));
@@ -2086,21 +2282,20 @@ function fmtTime(t, sep = "-") {
 
 /* いまの状態を記録用の数値にまとめる */
 function snapMeta(mode) {
-  const live = !moving && filled >= READY_MIN;
+  const live = isLive();
   const v = live ? verdictEma : 0;
-  let w = WORDS[0];
-  for (const row of WORDS) if (v >= row[0]) w = row;
+  const w = wordOf(v);
   return {
     t: Date.now(), mode,
     v: Math.round(v * 100), lv: w[2],
     word: live ? (filled < NBUF ? w[1] + "(暫定)" : w[1]) : "判定前",
-    period: topBpm > 0 && mRhythm > 0.25 ? topBand + " " + topBpm + "/分" : "",
+    period: periodText(),
     mech: mechNote > 0.4,
     m: Math.round(mMotion * 100), r: Math.round(mRhythm * 100), w: Math.round(mWarm * 100),
     n: blobs.length,
-    size: blobs.length && szOk ? "幅 " + fmtRange(szW, szCell) + " · 高さ " + fmtRange(szH, szCell) + " · 距離 " + fmtLen(szD)
+    size: blobs.length && szOk ? "幅 " + fmtRange(szW, szCellW) + " · 高さ " + fmtRange(szH, szCellH) + " · 距離 " + fmtLen(szD)
         : blobs.length ? "角寸法 " + szAW.toFixed(1) + "° × " + szAH.toFixed(1) + "°" : "",
-    dark: noiseSd > 1.5 || lumaEma < 30
+    dark: isDark()
   };
 }
 
@@ -2116,7 +2311,15 @@ function drawSnapshot(meta, cv) {
   const c = cv.getContext("2d");
   if (frontCam) { c.setTransform(-1, 0, 0, 1, w, 0); c.drawImage(video, 0, 0, w, h); c.setTransform(1, 0, 0, 1, 0, 0); }
   else c.drawImage(video, 0, 0, w, h);
-  if (!moving && filled >= READY_MIN) drawMarks(c, { x: 0, y: 0, w, h }, s, showHeat);
+  if (isLive()) {
+    if (showHeat) {                      /* 画面と同じ濃さで重ねる */
+      c.imageSmoothingQuality = "high";
+      c.globalAlpha = 0.82;
+      c.drawImage(hcan, 0, 0, w, h);
+      c.globalAlpha = 1;
+    }
+    drawMarks(c, { x: 0, y: 0, w, h }, s);
+  }
 
   c.fillStyle = "#080D0E";
   c.fillRect(0, h, w, strip);
@@ -2155,15 +2358,24 @@ async function commitSnapshot(meta, cv) {
     await dbAdd({ ...meta, img, thumb });
     toast(meta.mode === "auto" ? "反応 " + meta.v + "% を自動で記録しました" : "記録しました");
     refreshCount();
+    keepStorage();
   } catch {
     toast("記録を保存できませんでした(ブラウザの保存領域が使えません)");
   }
 }
 
+/* 端末の空きが減ったときに記録を勝手に消さないよう、ブラウザに頼む */
+let keepAsked = false;
+function keepStorage() {
+  if (keepAsked || !navigator.storage?.persist) return;
+  keepAsked = true;
+  navigator.storage.persist().catch(() => {});
+}
+
 /* 主ループから毎回呼ぶ。自動記録の出来事を進める */
 function autoStep(now) {
   if (!autoLog || !running) { ep = null; return; }
-  const live = !moving && filled >= READY_MIN;
+  const live = isLive();
   const v = verdictEma;
   if (ep) {
     if (live && v > ep.best + 0.02 && blobs.length && now - ep.lastSnap > 500) {
@@ -2210,18 +2422,20 @@ let shown = null;                        // 詳細表示中の記録
 function freeUrls() { for (const u of urls) URL.revokeObjectURL(u); urls = []; }
 function objUrl(b) { const u = URL.createObjectURL(b); urls.push(u); return u; }
 
-async function openLog() {
+function openLog() {
   if (!logDlg.open) logDlg.showModal();
   showList();
 }
 
+let listSeq = 0;                         // 読み込みの世代。重なったら新しいほうだけ描く
 async function showList() {
+  const my = ++listSeq;
   shown = null;
   freeUrls();
   $("logDetail").hidden = true;
   $("logNote").hidden = false;
   $("btnBack").hidden = $("btnDel").hidden = $("btnSave").hidden = true;
-  $("btnClear").hidden = false;
+  $("btnClear").hidden = $("btnExport").hidden = true;
   const grid = $("logGrid");
   grid.hidden = false;
   grid.textContent = "";
@@ -2232,9 +2446,10 @@ async function showList() {
     $("logEmpty").textContent = "このブラウザでは記録を保存できません(プライベートモードなど)。";
     return;
   }
+  if (my !== listSeq || !logDlg.open) return;
   recs.sort((a, b) => b.t - a.t);
   $("logEmpty").hidden = recs.length > 0;
-  $("btnClear").hidden = !recs.length;
+  $("btnClear").hidden = $("btnExport").hidden = !recs.length;
   for (const r of recs) {
     const b = document.createElement("button");
     b.type = "button";
@@ -2283,16 +2498,16 @@ function showDetail(r) {
     dl.append(dt, dd);
   }
   $("btnBack").hidden = $("btnDel").hidden = $("btnSave").hidden = false;
-  $("btnClear").hidden = true;
+  $("btnClear").hidden = $("btnExport").hidden = true;
   logDlg.querySelector(".log-body").scrollTop = 0;
 }
 
-/* 共有(写真アプリ等へ)できればそうし、できなければファイルとして保存する */
-async function saveRecord(r) {
-  const d = new Date(r.t);
-  const name = "bioscanner-" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + "-" +
-    pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()) + ".jpg";
-  const file = new File([r.img], name, { type: "image/jpeg" });
+/* ファイル名に使う日時 "20260102-030405" */
+const stamp = (t) => fmtTime(t, "").replace(/:/g, "").replace(" ", "-");
+
+/* 端末の共有メニュー(写真・Google ドライブなど)に渡し、使えなければ
+   ファイルとして保存する */
+async function deliver(file) {
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: "生体スキャナーの記録" });
@@ -2303,22 +2518,89 @@ async function saveRecord(r) {
   }
   const u = URL.createObjectURL(file);
   const a = document.createElement("a");
-  a.href = u; a.download = name;
+  a.href = u; a.download = file.name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+const saveRecord = (r) => deliver(new File([r.img], "bioscanner-" + stamp(r.t) + ".jpg", { type: "image/jpeg" }));
+
+/* ── まとめて書き出し ──
+   全部の静止画と、数値の一覧(表計算で開ける CSV)を1つの ZIP にする。
+   JPEG はもう縮まないので、圧縮せずに詰めるだけでよい。 */
+const CRC = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+  CRC[n] = c;
+}
+function crc32(u8) {
+  let c = -1;
+  for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+/* files = [{ name, blob, t }] */
+async function makeZip(files) {
+  const enc = new TextEncoder(), body = [], dir = [];
+  let pos = 0, dirLen = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), d = new Date(f.t);
+    const crc = crc32(new Uint8Array(await f.blob.arrayBuffer()));
+    /* 個別の見出しと末尾の目録で共通の26バイト */
+    const h = new DataView(new ArrayBuffer(26));
+    h.setUint16(0, 20, true);            /* 展開に必要な版 */
+    h.setUint16(2, 0x0800, true);        /* 名前は UTF-8 */
+    h.setUint16(6, d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, true);
+    h.setUint16(8, (d.getFullYear() - 1980) << 9 | (d.getMonth() + 1) << 5 | d.getDate(), true);
+    h.setUint32(10, crc, true);
+    h.setUint32(14, f.blob.size, true);
+    h.setUint32(18, f.blob.size, true);
+    h.setUint16(22, name.length, true);
+    const at = new DataView(new ArrayBuffer(14));
+    at.setUint32(10, pos, true);         /* 本体の位置 */
+    body.push("PK\x03\x04", h, name, f.blob);
+    dir.push("PK\x01\x02\x14\x00", h, at, name);
+    pos += 30 + name.length + f.blob.size;
+    dirLen += 46 + name.length;
+  }
+  const end = new DataView(new ArrayBuffer(18));
+  end.setUint16(4, files.length, true);
+  end.setUint16(6, files.length, true);
+  end.setUint32(8, dirLen, true);
+  end.setUint32(12, pos, true);
+  return new Blob([...body, ...dir, "PK\x05\x06", end], { type: "application/zip" });
+}
+
+async function exportAll() {
+  const btn = $("btnExport");
+  btn.disabled = true;
+  try {
+    const recs = (await dbAll()).sort((a, b) => a.t - b.t);
+    if (!recs.length) return;
+    const name = (r) => stamp(r.t) + "-" + r.id + ".jpg";
+    const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+    const rows = [["ファイル", "日時", "反応(%)", "判定", "周期", "一定周期を除外", "動き", "律動", "温感", "検出件数", "大きさ", "記録", "暗所"]]
+      .concat(recs.map((r) => [name(r), fmtTime(r.t), r.v, r.word, r.period, r.mech ? "はい" : "", r.m, r.r, r.w, r.n, r.size,
+        r.mode === "auto" ? "自動" : "手動", r.dark ? "はい" : ""]));
+    /* 先頭の印(BOM)がないと Excel で文字化けする */
+    const csv = new Blob(["\uFEFF" + rows.map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv" });
+    const zip = await makeZip([{ name: "records.csv", blob: csv, t: Date.now() },
+      ...recs.map((r) => ({ name: name(r), blob: r.img, t: r.t }))]);
+    await deliver(new File([zip], "bioscanner-" + stamp(Date.now()) + ".zip", { type: "application/zip" }));
+  } catch {
+    alert("書き出せませんでした。もう一度お試しください。");
+  } finally { btn.disabled = false; }
 }
 
 function setAuto(on) {
   autoLog = on;
   if (!on) ep = null;
   try { localStorage.setItem("bioscanner.autoLog", on ? "1" : "0"); } catch {}
-  for (const el of $("segAuto").querySelectorAll("button"))
-    el.setAttribute("aria-pressed", String((el.dataset.v === "1") === on));
+  pressSeg("segAuto", on ? "1" : "0");
 }
 
 /* ══ 操作 ════════════════════════════════════════ */
 $("btnStart").addEventListener("click", start);
-$("btnStop").addEventListener("click", () => stop(true));
+$("btnStop").addEventListener("click", stop);
 
 $("btnSnap").addEventListener("click", () => {
   if (!running || !video.videoWidth) { toast("カメラを起動してから記録してください"); return; }
@@ -2342,10 +2624,8 @@ $("btnClear").addEventListener("click", async () => {
   refreshCount();
   showList();
 });
-$("segAuto").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-v]");
-  if (b) setAuto(b.dataset.v === "1");
-});
+$("btnExport").addEventListener("click", exportAll);
+onSeg("segAuto", (v) => setAuto(v === "1"));
 setAuto(autoLog);
 refreshCount();
 
@@ -2354,34 +2634,28 @@ $("btnFlip").addEventListener("click", () => {
   if (running) start();
   else toast(facing === "user" ? "前面カメラで起動します" : "背面カメラで起動します");
 });
-$("segCam").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-v]");
-  if (b) setFacingUI(b.dataset.v);
-});
+onSeg("segCam", setFacingUI);
 setFacingUI(facing);
 
 $("btnHeat").addEventListener("click", (e) => {
   showHeat = !showHeat;
-  heatDirty = true; overlayDirty = true;
+  updateHeat();
   e.currentTarget.setAttribute("aria-pressed", String(showHeat));
 });
 
 $("btnTorch").addEventListener("click", async (e) => {
   if (!track) return;
+  const btn = e.currentTarget;           /* await の後では null になる */
   torchOn = !torchOn;
   try {
     await track.applyConstraints({ advanced: [{ torch: torchOn }] });
-    e.currentTarget.setAttribute("aria-pressed", String(torchOn));
-  } catch { torchOn = false; e.currentTarget.hidden = true; }
+    btn.setAttribute("aria-pressed", String(torchOn));
+  } catch { torchOn = false; btn.hidden = true; }
 });
 
-$("segSens").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-v]");
-  if (!b) return;
-  sens = Number(b.dataset.v);
-  heatDirty = true; overlayDirty = true;
-  for (const el of $("segSens").querySelectorAll("button"))
-    el.setAttribute("aria-pressed", String(el === b));
+onSeg("segSens", (v) => {
+  sens = Number(v);
+  pressSeg("segSens", v);
   drawSpark();
 });
 
@@ -2392,19 +2666,17 @@ $("btnSizeCfg").addEventListener("click", (e) => {
   e.currentTarget.setAttribute("aria-expanded", String(open));
 });
 
-$("segDist").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-v]");
-  if (!b) return;
-  distMode = b.dataset.v;
-  for (const el of $("segDist").querySelectorAll("button"))
-    el.setAttribute("aria-pressed", String(el === b));
+const NOTE_MANUAL = $("distNote").textContent;
+onSeg("segDist", (v) => {
+  distMode = v;
+  pressSeg("segDist", v);
   const tilt = distMode === "tilt";
   $("fDist").hidden = tilt;
   $("fHeight").hidden = !tilt;
   $("btnTilt").hidden = !tilt || tiltOn;
   $("distNote").textContent = tilt
     ? "端末の傾きとカメラの高さから、平らな地面に立つ対象までの距離を求めます。地面が平らで、対象が地面に接していることが前提です。端末は縦に構えてください。"
-    : "カメラ1台では距離が分からないため、物理的な大きさは距離を与えて初めて決まります。角寸法(視野に占める角度)だけは仮定なしの実測値です。";
+    : NOTE_MANUAL;
 });
 
 function bindRange(id, numId, fmt, set) {
@@ -2420,13 +2692,10 @@ bindRange("rFov", "nFov", (v) => Math.round(v) + "°", (v) => { fovH = v; });
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
   tiltPhi = cameraDepression(e.beta, e.gamma, frontCam);
-  tiltRoll = Math.abs(e.gamma);
-  const a = (screen.orientation && screen.orientation.angle) || 0;
-  tiltPortrait = a === 0 || a === 180;
   tiltOn = true;
 }
 
-$("btnTilt").addEventListener("click", async (e) => {
+$("btnTilt").addEventListener("click", async () => {
   const DOE = window.DeviceOrientationEvent;
   if (!DOE) { $("distNote").textContent = "この端末では傾きセンサーを利用できません。手動入力をお使いください。"; return; }
   try {
@@ -2438,21 +2707,24 @@ $("btnTilt").addEventListener("click", async (e) => {
       }
     }
     window.addEventListener("deviceorientation", onOrient);
-    e.currentTarget.hidden = true;
+    $("btnTilt").hidden = true;
   } catch {
     $("distNote").textContent = "傾きセンサーを有効にできませんでした。手動入力をお使いください。";
   }
 });
 
-window.addEventListener("resize", sizeCanvases);
-window.addEventListener("orientationchange", () => setTimeout(sizeCanvases, 350));
-video.addEventListener("loadedmetadata", sizeCanvases);
+/* 表示の大きさが変わったとき(回転・設定や説明の開閉)と、映像の縦横が
+   変わったとき(起動・端末の回転)に重畳を合わせ直す */
+const ro = new ResizeObserver(layout);
+ro.observe(scope); ro.observe(spark);
+video.addEventListener("resize", layout);
+video.addEventListener("loadedmetadata", layout);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) releaseWakeLock();
   else if (running) requestWakeLock();
 });
 
-sizeCanvases();
+layout();
 </script>
 
 <script>

@@ -11,7 +11,7 @@
 /* 版を上げると古いキャッシュが activate 時に破棄される。アプリやアイコンを
    更新したら必ず上げること。上げないと、ホーム画面に追加済みの端末が古い
    内容を持ち続ける。 */
-const CACHE = "bioscanner-v6";
+const CACHE = "bioscanner-v7";
 
 /* アプリの動作に必要な自前のファイル */
 const SHELL = [
@@ -32,7 +32,8 @@ self.addEventListener("install", (e) => {
   e.waitUntil(
     caches.open(CACHE)
       /* 1つでも失敗すると addAll 全体が落ちるので個別に入れる */
-      .then((c) => Promise.all(SHELL.map((u) => c.add(u).catch(() => {}))))
+      /* ブラウザの HTTP キャッシュに残る古い内容を、新しい版として入れない */
+      .then((c) => Promise.all(SHELL.map((u) => c.add(new Request(u, { cache: "reload" })).catch(() => {}))))
       .then(() => self.skipWaiting())
   );
 });
@@ -40,7 +41,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("bioscanner-") && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -54,34 +55,35 @@ self.addEventListener("fetch", (e) => {
   const isFont = FONT_HOSTS.includes(url.hostname);
   if (!sameOrigin && !isFont) return;
 
-  e.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const hit = await cache.match(req, { ignoreSearch: sameOrigin });
+  /* 自前のファイルは ?以降を無視して1つにまとめる(付くたびに増やさない) */
+  const key = sameOrigin ? url.origin + url.pathname : req;
+  const cacheP = caches.open(CACHE);
+  const fresh = fetch(req).then(async (res) => {
+    /* opaque(フォント等の no-cors)も含めて保存する。
+       status 0 の opaque 応答は ok が false になるため個別に許す。 */
+    if (res.ok || res.type === "opaque") {
+      const copy = res.clone();
+      await (await cacheP).put(key, copy).catch(() => {});
+    }
+    return res;
+  }).catch(() => null);
 
-      const fresh = fetch(req)
-        .then((res) => {
-          /* opaque(フォント等の no-cors)も含めて保存する。
-             status 0 の opaque 応答は ok が false になるため個別に許す。 */
-          if (res && (res.ok || res.type === "opaque")) cache.put(req, res.clone()).catch(() => {});
-          return res;
-        })
-        .catch(() => null);
+  /* キャッシュを返した後も、裏の取得と保存が終わるまで止められないようにする */
+  e.waitUntil(fresh);
 
-      if (hit) return hit;
+  e.respondWith((async () => {
+    const cache = await cacheP;
+    const hit = await cache.match(key);
+    if (hit) return hit;
 
-      const res = await fresh;
-      if (res) return res;
+    const res = await fresh;
+    if (res) return res;
 
-      /* 完全オフラインで未キャッシュのページ遷移 → アプリ本体を返す */
-      if (req.mode === "navigate") {
-        const shell = await cache.match("./index.html");
-        if (shell) return shell;
-      }
-      return new Response("オフラインです。", {
-        status: 503,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
-      });
-    })
-  );
+    /* 完全オフラインで未キャッシュのページ遷移 → アプリ本体を返す */
+    const shell = req.mode === "navigate" && await cache.match("./index.html");
+    return shell || new Response("オフラインです。", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  })());
 });
-
