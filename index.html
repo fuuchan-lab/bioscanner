@@ -761,6 +761,7 @@ body{
       </div>
     </details>
 
+    <div data-appver></div>
   </footer>
 </div>
 
@@ -1046,6 +1047,8 @@ let noiseSd = 0;                         // 映像のノイズの標準偏差(�
 let lumaEma = 128;                       // 画面の平均輝度
 let accX = 0, accY = 0;                  // 累積変位。手ぶれ補償の基準位置
 let running = false, rafId = 0, lastTick = 0;
+// 走査の途中は、新しい版への切り替えを待つ（appver.js）
+window.appBusy = () => running;
 let facing = "environment", track = null, torchOn = false;
 try { if (localStorage.getItem("bioscanner.facing") === "user") facing = "user"; } catch {}
 let frontCam = false;                    // 実際に開いたのが前面カメラか(鏡像表示する)
@@ -2463,6 +2466,7 @@ if ("serviceWorker" in navigator) {
   });
 }
 </script>
+<script src="appver.js" data-version="2026.12.31" defer></script>
 </body>
 </html>
 

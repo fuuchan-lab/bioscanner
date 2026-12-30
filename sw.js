@@ -1,8 +1,8 @@
 /* 生体スキャナー BioScanner — Service Worker
  *
  * 屋外の電波のない場所でも起動できるように、アプリ本体(シェル)を
- * 先読みキャッシュする。更新は「まずキャッシュを返し、裏で取得して
- * 次回に反映」する stale-while-revalidate 方式。
+ * 先読みキャッシュする。「まずキャッシュを返し、裏で取得して
+ * 次回に反映」するのは外部の書体だけ。アプリ本体はネット優先。
  *
  * CACHE 名の版を上げると、古いキャッシュは activate 時に破棄される。
  */
@@ -11,12 +11,13 @@
 /* 版を上げると古いキャッシュが activate 時に破棄される。アプリやアイコンを
    更新したら必ず上げること。上げないと、ホーム画面に追加済みの端末が古い
    内容を持ち続ける。 */
-const CACHE = "bioscanner-v6";
+const CACHE = "bioscanner-v7";
 
 /* アプリの動作に必要な自前のファイル */
 const SHELL = [
   "./",
   "./index.html",
+  "./appver.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -32,7 +33,7 @@ self.addEventListener("install", (e) => {
   e.waitUntil(
     caches.open(CACHE)
       /* 1つでも失敗すると addAll 全体が落ちるので個別に入れる */
-      .then((c) => Promise.all(SHELL.map((u) => c.add(u).catch(() => {}))))
+      .then((c) => Promise.all(SHELL.map((u) => c.add(new Request(u, { cache: "reload" })).catch(() => {}))))
       .then(() => self.skipWaiting())
   );
 });
@@ -58,7 +59,8 @@ self.addEventListener("fetch", (e) => {
     caches.open(CACHE).then(async (cache) => {
       const hit = await cache.match(req, { ignoreSearch: sameOrigin });
 
-      const fresh = fetch(req)
+      /* 同じサイトのファイルはネット優先(必ずサーバーに確かめる)。開くたびに最新版になる */
+      const fresh = (sameOrigin ? fetch(req.url, { cache: "no-cache", credentials: "same-origin" }) : fetch(req))
         .then((res) => {
           /* opaque(フォント等の no-cors)も含めて保存する。
              status 0 の opaque 応答は ok が false になるため個別に許す。 */
@@ -67,10 +69,11 @@ self.addEventListener("fetch", (e) => {
         })
         .catch(() => null);
 
-      if (hit) return hit;
+      if (hit && !sameOrigin) return hit;
 
       const res = await fresh;
-      if (res) return res;
+      if (res && (res.ok || !hit)) return res;
+      if (hit) return hit;
 
       /* 完全オフラインで未キャッシュのページ遷移 → アプリ本体を返す */
       if (req.mode === "navigate") {
