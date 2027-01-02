@@ -280,6 +280,8 @@ index.html              アプリ本体(CSS・JS を含む単一ファイル)
 tools/verify.mjs        合成信号による検証(index.html の解析の核を取り出して動かす)
 sw.js                   Service Worker(オフライン対応)
 manifest.webmanifest    PWA マニフェスト
+privacy.html            プライバシーポリシー
+android/                Android アプリ(TWA)と Google Play の掲載資料
 icons/                  アイコン一式(icon-source.png から生成)
 icon-source.png         アイコンの元画像(白地に黒のシルエット)
 ```

@@ -1,0 +1,53 @@
+plugins { id 'com.android.application' }
+
+// 本体は、サイトを端末の Chrome で全画面に開く（Trusted Web Activity）
+def HOST = 'bioscanner.doitmyself.net'
+
+// 表示用の版番号は、サイト（../index.html の data-version）とそろえる
+def siteVersion = (rootProject.file('../index.html').getText('UTF-8') =~ /data-version="([^"]+)"/)[0][1]
+
+// 署名の鍵: android/keystore.properties（Git には入れない）か、環境変数（build.ps1 が渡す）から読む。どちらもなければ署名なしで作る
+def ks = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+def key = { name, env -> ks.getProperty(name) ?: System.getenv(env) }
+def storePath = key('storeFile', 'BIOSCANNER_KEYSTORE')
+
+android {
+    namespace 'net.doitmyself.bioscanner'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'net.doitmyself.bioscanner'   // Play に一度出すと変えられない
+        minSdk 24
+        targetSdk 36
+        versionCode Integer.parseInt(project.property('appVersionCode'))
+        versionName siteVersion
+        resValue 'string', 'host', HOST
+        resValue 'string', 'launch_url', "https://${HOST}/"
+        resValue 'string', 'asset_statements',
+            "[{\\\"relation\\\":[\\\"delegate_permission/common.handle_all_urls\\\"],\\\"target\\\":{\\\"namespace\\\":\\\"web\\\",\\\"site\\\":\\\"https://${HOST}\\\"}}]"
+    }
+
+    signingConfigs {
+        if (storePath) release {
+            storeFile rootProject.file(storePath)
+            storePassword key('storePassword', 'BIOSCANNER_KEYSTORE_PASSWORD')
+            keyAlias key('keyAlias', 'BIOSCANNER_KEY_ALIAS')
+            keyPassword key('keyPassword', 'BIOSCANNER_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (storePath) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    bundle { language { enableSplit = false } }   // 端末の言語を変えても、名前がすぐ切り替わるように
+    lint { abortOnError true; checkReleaseBuilds true }
+}
+
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0' }
