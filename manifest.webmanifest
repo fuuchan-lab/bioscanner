@@ -4,6 +4,7 @@
   "description": "スマートフォンのカメラで、かざした範囲の動き・律動・色調から生体反応を探すスキャナー。",
   "lang": "ja",
   "dir": "ltr",
+  "id": "/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

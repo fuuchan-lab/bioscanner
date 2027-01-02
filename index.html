@@ -406,6 +406,10 @@ body{
   padding-left:10px;
 }
 
+/* 下部の、プライバシーポリシーへのリンクと版番号 */
+.app-foot{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px}
+.app-foot a{font:10px/1.6 system-ui,sans-serif;color:inherit;opacity:.7;padding:4px}
+
 /* ── 大きさ ─────────────────────────────────── */
 .size{
   border-top:1px solid var(--line);
@@ -772,7 +776,7 @@ body{
       </div>
     </details>
 
-    <div data-appver></div>
+    <div class="app-foot"><a href="privacy.html">プライバシーポリシー</a><div data-appver></div></div>
   </footer>
 </div>
 

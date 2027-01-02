@@ -11,13 +11,14 @@
 /* 版を上げると古いキャッシュが activate 時に破棄される。アプリやアイコンを
    更新したら必ず上げること。上げないと、ホーム画面に追加済みの端末が古い
    内容を持ち続ける。 */
-const CACHE = "bioscanner-v8";
+const CACHE = "bioscanner-v9";
 
 /* アプリの動作に必要な自前のファイル */
 const SHELL = [
   "./",
   "./index.html",
   "./appver.js",
+  "./privacy.html",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
