@@ -160,17 +160,17 @@ body{
   pointer-events:none;
 }
 
-/* 取得中の走査線 */
+/* 取得中の走査線。表示域と同じ大きさの箱の上端に線を引き、箱ごと動かす
+   (top を動かすと、毎フレーム配置の計算からやり直しになる) */
 .sweep{
-  position:absolute; left:0; right:0; height:2px;
-  background:linear-gradient(90deg,transparent,var(--cyan),transparent);
+  position:absolute; inset:0;
+  background:linear-gradient(90deg,transparent,var(--cyan),transparent) 0 0/100% 2px no-repeat;
   opacity:.75;
-  top:0;
   animation:sweep 2.4s cubic-bezier(.45,0,.55,1) infinite;
   pointer-events:none;
 }
 @keyframes sweep{
-  0%{top:0} 50%{top:calc(100% - 2px)} 100%{top:0}
+  0%,100%{transform:none} 50%{transform:translateY(calc(100% - 2px))}
 }
 .sweep[hidden]{display:none}
 
@@ -611,7 +611,7 @@ body{
 :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 
 @media (prefers-reduced-motion:reduce){
-  .sweep{animation:none;top:50%}
+  .sweep{animation:none;transform:translateY(50%)}
   .fill,.verdict .val{transition:none}
 }
 
@@ -1063,8 +1063,9 @@ let accX = 0, accY = 0;                  // 累積変位。手ぶれ補償の基
 let running = false, rafId = 0;
 let lastTick = 0, nextTick = 0;          // 前回の解析時刻と、次に解析する予定時刻(ms)
 let tickMs = 1000 / FS;                  // 実際の解析間隔。周期を毎分の回数に直すのに使う
+let wanted = false;                       // 走査を頼まれているか(起動の途中・画面が隠れて休んでいる間も true)
 // 走査の途中は、新しい版への切り替えを待つ（appver.js）
-window.appBusy = () => running;
+window.appBusy = () => wanted;
 let facing = "environment", track = null, torchOn = false;
 try { if (localStorage.getItem("bioscanner.facing") === "user") facing = "user"; } catch {}
 let frontCam = false;                    // 実際に開いたのが前面カメラか(鏡像表示する)
@@ -1186,6 +1187,7 @@ function makeGpuGrabber() {
   return {
     kind: "webgl2",
     drop() { pending = false; },
+    free() { gl.getExtension("WEBGL_lose_context")?.loseContext(); },
     grab(flip, fresh) {
       if (gl.isContextLost()) throw new Error("context lost");
       const got = pending;
@@ -1212,6 +1214,7 @@ function make2dGrabber() {
   return {
     kind: "2d",
     drop() {},
+    free() {},
     grab(flip, fresh) {
       if (!fresh) return null;
       ctx.setTransform(flip ? -1 : 1, 0, 0, 1, flip ? AW : 0, 0);
@@ -1223,12 +1226,15 @@ function make2dGrabber() {
 
 let grabber = null;                      // 使っている取り込み方
 let trial = null;                        // 比べている最中の GPU 版 { g, n, gpu, cpu }
+let gpuWins = null;                      // 比べた結果(まだなら null)。次に起動したときは比べ直さない
 const TRIAL_SKIP = 5, TRIAL_N = 20;      // 最初の数回は準備の時間が混じるので数えない
 
 function grabFrame(fresh) {
   if (!grabber) {
-    grabber = make2dGrabber();
-    try { const g = makeGpuGrabber(); if (g) trial = { g, n: 0, gpu: 0, cpu: 0 }; } catch {}
+    let g = null;
+    if (gpuWins !== false) try { g = makeGpuGrabber(); } catch {}
+    grabber = gpuWins && g || make2dGrabber();
+    if (g && gpuWins === null) trial = { g, n: 0, gpu: 0, cpu: 0 };
   }
   if (trial && fresh) {
     const t0 = performance.now();
@@ -1239,7 +1245,9 @@ function grabFrame(fresh) {
       trial.gpu += t1 - t0; trial.cpu += performance.now() - t1;
       if (trial.n === TRIAL_N) {
         /* 色の変換がわずかに違うので、切り替えたら時系列を取り直す */
-        if (trial.gpu < trial.cpu) { grabber = trial.g; grabber.drop(); dropSeries(); havePrev = false; }
+        gpuWins = trial.gpu < trial.cpu;
+        if (gpuWins) { grabber = trial.g; grabber.drop(); dropSeries(); havePrev = false; }
+        else trial.g.free();
         trial = null;
       }
     }
@@ -1247,9 +1255,15 @@ function grabFrame(fresh) {
   }
   try { return grabber.grab(frontCam, fresh); }
   catch {                                /* GPU が失われたら 2D 版で続ける */
-    if (grabber.kind !== "2d") { grabber = make2dGrabber(); dropSeries(); havePrev = false; }
+    if (grabber.kind !== "2d") { gpuWins = false; grabber = make2dGrabber(); dropSeries(); havePrev = false; }
     return null;
   }
+}
+/* カメラを閉じている間は、GPU に置いた映像1コマ分の領域を返す */
+function freeGrabber() {
+  if (trial) trial.g.free();
+  if (grabber) grabber.free();
+  grabber = trial = null;
 }
 
 /* カメラが新しいコマを出したか。暗い場所ではカメラが毎秒15コマを下回ることが
@@ -1273,6 +1287,7 @@ async function start() {
     return fail("カメラを利用できません", "このブラウザはカメラ取得に対応していません。Safari または Chrome の最新版でお試しください。");
   }
   const my = ++startSeq;
+  wanted = true; suspended = false;
   /* 切り替えのときは、先に今のカメラを閉じる。多くの Android 端末は
      2台のカメラを同時に開けず、開いたまま次を要求すると失敗する。 */
   closeCamera();
@@ -1284,13 +1299,17 @@ async function start() {
     if (my !== startSeq) return;         /* 再生を待つ間に停止・切替された */
     track = stream.getVideoTracks()[0] || null;
     /* 他のアプリや端末がカメラを取り上げたとき(自分で閉じたときは呼ばれない) */
-    if (track) track.onended = () => fail("カメラが停止しました", "他のアプリがカメラを使い始めたか、端末がカメラを止めました。もう一度起動してください。");
+    if (track) track.onended = () => {
+      if (document.hidden) return suspend();   /* 画面が隠れている間なら、戻ったときに開き直す */
+      fail("カメラが停止しました", "他のアプリがカメラを使い始めたか、端末がカメラを止めました。もう一度起動してください。");
+    };
     applyFacing();
     setupTorch();
     requestWakeLock();
     veil.hidden = true;
     running = true;
     reset();
+    syncTilt();
     if (HAS_VFC) vfcId = video.requestVideoFrameCallback(onVideoFrame);
     rafId = requestAnimationFrame(loop);
   } catch (e) {
@@ -1345,11 +1364,13 @@ function setFacingUI(f) {
 function closeCamera() {
   flushAuto();
   running = false;
+  syncTilt();
   cancelAnimationFrame(rafId);
   if (HAS_VFC) video.cancelVideoFrameCallback(vfcId);
   const s = video.srcObject;
   if (s) s.getTracks().forEach((t) => t.stop());
   video.srcObject = null;
+  freeGrabber();
   track = null; torchOn = false;
   $("btnTorch").hidden = true;
   $("btnTorch").setAttribute("aria-pressed", "false");
@@ -1359,6 +1380,7 @@ function closeCamera() {
 
 /* カメラを閉じ、覆いを出して表示を起動前に戻す */
 function idle(state) {
+  wanted = suspended = false;
   startSeq++;                            /* 起動の途中なら、その起動を捨てる */
   closeCamera();
   reset();
@@ -1371,6 +1393,26 @@ function idle(state) {
   setMeters(0, 0, 0);
   updateSize(false);
   drawSpark();
+}
+
+/* 画面が隠れている間はカメラを閉じて休む。戻ったら開き直す。
+   すぐ戻ることもあるので、少し待ってから閉じる。 */
+const HIDE_MS = 5000;
+let hideTimer = 0, suspended = false;
+function suspend() {
+  suspended = true;
+  startSeq++;
+  closeCamera();
+}
+function onVisibility() {
+  clearTimeout(hideTimer);
+  if (!wanted) return;
+  if (document.hidden) {
+    flushAuto();                         /* このまま閉じられても、途中の記録を失わない */
+    releaseWakeLock();
+    hideTimer = setTimeout(() => { if (wanted && document.hidden) suspend(); }, HIDE_MS);
+  } else if (running) requestWakeLock();
+  else if (suspended) start();
 }
 
 function fail(title, text) {
@@ -1419,7 +1461,13 @@ function setupTorch() {
 
 let wakeLock = null;
 async function requestWakeLock() {
-  try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+  if (!navigator.wakeLock || wakeLock && !wakeLock.released) return;
+  try {
+    const w = await navigator.wakeLock.request("screen");
+    /* 待つ間に停止した・別の要求が先に通ったなら、持ち続けない */
+    if (!running || wakeLock && !wakeLock.released) w.release().catch(() => {});
+    else wakeLock = w;
+  } catch {}
 }
 function releaseWakeLock() {
   try { wakeLock && wakeLock.release(); } catch {}
@@ -2355,7 +2403,9 @@ async function commitSnapshot(meta, cv) {
   const tc = document.createElement("canvas");
   tc.width = tw; tc.height = th;
   tc.getContext("2d").drawImage(cv, 0, 0, tw, th);
-  const [img, thumb] = await Promise.all([toBlob(cv, 0.86), toBlob(tc, 0.7)]);
+  const blobsP = Promise.all([toBlob(cv, 0.86), toBlob(tc, 0.7)]);
+  cv.width = cv.height = 0;              /* 写し取ったので、静止画1枚分(約4MB)を手放す */
+  const [img, thumb] = await blobsP;
   if (!img || !thumb) return;
   try {
     await dbAdd({ ...meta, img, thumb });
@@ -2612,7 +2662,11 @@ $("btnSnap").addEventListener("click", () => {
 });
 $("btnLog").addEventListener("click", openLog);
 $("btnLogClose").addEventListener("click", () => logDlg.close());
-logDlg.addEventListener("close", () => { freeUrls(); shown = null; });
+logDlg.addEventListener("close", () => {   /* 閉じたら、読み込んだ記録と絵を手放す */
+  freeUrls(); shown = null;
+  $("logGrid").textContent = "";
+  $("dImg").removeAttribute("src");
+});
 $("btnBack").addEventListener("click", showList);
 $("btnSave").addEventListener("click", () => { if (shown) saveRecord(shown); });
 $("btnDel").addEventListener("click", async () => {
@@ -2676,7 +2730,8 @@ onSeg("segDist", (v) => {
   const tilt = distMode === "tilt";
   $("fDist").hidden = tilt;
   $("fHeight").hidden = !tilt;
-  $("btnTilt").hidden = !tilt || tiltOn;
+  $("btnTilt").hidden = !tilt || tiltGranted;
+  syncTilt();
   $("distNote").textContent = tilt
     ? "端末の傾きとカメラの高さから、平らな地面に立つ対象までの距離を求めます。地面が平らで、対象が地面に接していることが前提です。端末は縦に構えてください。"
     : NOTE_MANUAL;
@@ -2692,6 +2747,12 @@ bindRange("rDist", "nDist", (v) => v.toFixed(1) + " m", (v) => { distManual = v;
 bindRange("rHeight", "nHeight", (v) => v.toFixed(2) + " m", (v) => { camHeight = v; });
 bindRange("rFov", "nFov", (v) => Math.round(v) + "°", (v) => { fovH = v; });
 
+/* 傾きセンサーは、走査中で、距離を傾きから求めるときだけ受け取る */
+let tiltGranted = false;
+function syncTilt() {
+  const on = tiltGranted && running && distMode === "tilt";
+  window[on ? "addEventListener" : "removeEventListener"]("deviceorientation", onOrient);
+}
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
   tiltPhi = cameraDepression(e.beta, e.gamma, frontCam);
@@ -2709,7 +2770,8 @@ $("btnTilt").addEventListener("click", async () => {
         return;
       }
     }
-    window.addEventListener("deviceorientation", onOrient);
+    tiltGranted = true;
+    syncTilt();
     $("btnTilt").hidden = true;
   } catch {
     $("distNote").textContent = "傾きセンサーを有効にできませんでした。手動入力をお使いください。";
@@ -2722,10 +2784,7 @@ const ro = new ResizeObserver(layout);
 ro.observe(scope); ro.observe(spark);
 video.addEventListener("resize", layout);
 video.addEventListener("loadedmetadata", layout);
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) releaseWakeLock();
-  else if (running) requestWakeLock();
-});
+document.addEventListener("visibilitychange", onVisibility);
 
 layout();
 </script>
